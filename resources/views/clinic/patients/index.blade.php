@@ -10,7 +10,17 @@
         <h3 class="fw-bold text-dark mb-1">دليل وسجلات المرضى (Patients EMR) 👥</h3>
         <p class="text-muted small mb-0">إدارة الملفات الطبية، أرقام السجلات، والتاريخ الصحي للمراجعين.</p>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ route('clinic.patients.export', request()->only(['search', 'gender'])) }}"
+           class="btn btn-outline-success btn-sm rounded-pill px-3 shadow-sm">
+            <i class="bi bi-file-earmark-spreadsheet-fill me-1"></i> تصدير Excel / CSV
+        </a>
+        <button type="button"
+                id="copyPhonesBtn"
+                data-url="{{ route('clinic.patients.phones', request()->only(['search', 'gender'])) }}"
+                class="btn btn-outline-primary btn-sm rounded-pill px-3 shadow-sm">
+            <i class="bi bi-clipboard-check me-1"></i> <span>نسخ أرقام الجوالات</span>
+        </button>
         <button class="btn btn-primary btn-sm rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#newPatientGlobalModal">
             <i class="bi bi-person-plus-fill me-1"></i> فتح ملف مريض جديد
         </button>
@@ -171,5 +181,79 @@
     </div>
     @endif
 </div>
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const copyBtn = document.getElementById('copyPhonesBtn');
+    if (!copyBtn) {
+        return;
+    }
+
+    const labelSpan = copyBtn.querySelector('span');
+    const originalText = labelSpan.textContent;
+
+    async function copyToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+    }
+
+    copyBtn.addEventListener('click', async function () {
+        copyBtn.disabled = true;
+        labelSpan.textContent = 'جاري جلب الأرقام...';
+
+        try {
+            const response = await fetch(copyBtn.dataset.url, {
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin'
+            });
+
+            if (!response.ok) {
+                throw new Error('Request failed');
+            }
+
+            const data = await response.json();
+            if (!data.phones || data.phones.length === 0) {
+                labelSpan.textContent = 'لا توجد أرقام مطابقة';
+                setTimeout(() => {
+                    labelSpan.textContent = originalText;
+                    copyBtn.disabled = false;
+                }, 2200);
+                return;
+            }
+
+            await copyToClipboard(data.phones.join('\n'));
+            copyBtn.classList.remove('btn-outline-primary');
+            copyBtn.classList.add('btn-success', 'text-white');
+            labelSpan.textContent = `تم نسخ ${data.count} رقم بنجاح ✓`;
+
+            setTimeout(() => {
+                copyBtn.classList.remove('btn-success', 'text-white');
+                copyBtn.classList.add('btn-outline-primary');
+                labelSpan.textContent = originalText;
+                copyBtn.disabled = false;
+            }, 3000);
+        } catch (error) {
+            labelSpan.textContent = 'تعذر النسخ، حاول مجدداً';
+            setTimeout(() => {
+                labelSpan.textContent = originalText;
+                copyBtn.disabled = false;
+            }, 2500);
+        }
+    });
+});
+</script>
+@endpush
 
 @endsection

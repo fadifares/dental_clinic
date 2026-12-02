@@ -70,6 +70,8 @@ Route::prefix('clinic')->name('clinic.')->middleware(['auth', 'clinic.active', T
 
     // 2. Patients Directory & Medical Records (All staff can view, doctors/receptionists manage)
     Route::get('/patients/search', [PatientController::class, 'search'])->name('patients.search');
+    Route::get('/patients/export', [PatientController::class, 'export'])->name('patients.export');
+    Route::get('/patients/phones', [PatientController::class, 'phones'])->name('patients.phones');
     Route::get('/patients', [PatientController::class, 'index'])->name('patients.index');
     Route::post('/patients', [PatientController::class, 'store'])->name('patients.store');
     Route::get('/patients/{patient}', [PatientController::class, 'show'])->name('patients.show');

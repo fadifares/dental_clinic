@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Doctor;
 use App\Models\Patient;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PatientController extends Controller
 {
@@ -16,11 +18,92 @@ class PatientController extends Controller
      */
     public function index(Request $request): View
     {
-        $query = Patient::withCount(['appointments', 'invoices', 'dentalCharts'])->latest();
+        $query = $this->filteredPatientsQuery($request)
+            ->withCount(['appointments', 'invoices', 'dentalCharts'])
+            ->latest();
+
+        $patients = $query->paginate(15)->withQueryString();
+        $totalPatientsCount = Patient::count();
+        $allergiesCount = Patient::whereNotNull('allergies')->where('allergies', '!=', '')->count();
+
+        return view('clinic.patients.index', compact('patients', 'totalPatientsCount', 'allergiesCount'));
+    }
+
+    /**
+     * Export filtered patients (including phone numbers) as an Excel-compatible UTF-8 CSV file.
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $query = $this->filteredPatientsQuery($request)->latest();
+        $fileName = 'patients-'.now()->format('Y-m-d_His').'.csv';
+
+        return response()->streamDownload(function () use ($query): void {
+            $handle = fopen('php://output', 'w');
+
+            // Add UTF-8 BOM so Microsoft Excel renders Arabic characters properly.
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'رقم الملف',
+                'اسم المريض',
+                'رقم الجوال',
+                'البريد الإلكتروني',
+                'الجنس',
+                'رقم الهوية',
+                'تاريخ التسجيل',
+            ]);
+
+            foreach ($query->cursor() as $patient) {
+                fputcsv($handle, [
+                    $this->sanitizeCsvCell($patient->file_number),
+                    $this->sanitizeCsvCell($patient->name),
+                    $this->sanitizeCsvCell($patient->phone),
+                    $this->sanitizeCsvCell($patient->email ?? ''),
+                    $patient->gender === 'male' ? 'ذكر' : 'أنثى',
+                    $this->sanitizeCsvCell($patient->national_id ?? ''),
+                    $patient->created_at?->format('Y-m-d') ?? '',
+                ]);
+            }
+
+            fclose($handle);
+        }, $fileName, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * Return unique phone numbers for filtered patients to support one-click clipboard copy.
+     */
+    public function phones(Request $request): JsonResponse
+    {
+        $phones = $this->filteredPatientsQuery($request)
+            ->whereNotNull('phone')
+            ->where('phone', '!=', '')
+            ->latest()
+            ->pluck('phone')
+            ->map(fn (string $phone): string => trim($phone))
+            ->filter()
+            ->unique()
+            ->values();
+
+        return response()->json([
+            'count' => $phones->count(),
+            'phones' => $phones,
+        ]);
+    }
+
+    /**
+     * Build the base filtered query shared across listing, CSV export, and phone copy.
+     *
+     * @return Builder<Patient>
+     */
+    protected function filteredPatientsQuery(Request $request): Builder
+    {
+        $query = Patient::query();
 
         if ($request->filled('search')) {
             $search = $request->input('search');
-            $query->where(function ($q) use ($search) {
+            $query->where(function (Builder $q) use ($search): void {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%")
                     ->orWhere('file_number', 'like', "%{$search}%")
@@ -32,11 +115,29 @@ class PatientController extends Controller
             $query->where('gender', $request->input('gender'));
         }
 
-        $patients = $query->paginate(15)->withQueryString();
-        $totalPatientsCount = Patient::count();
-        $allergiesCount = Patient::whereNotNull('allergies')->where('allergies', '!=', '')->count();
+        return $query;
+    }
 
-        return view('clinic.patients.index', compact('patients', 'totalPatientsCount', 'allergiesCount'));
+    /**
+     * Neutralize spreadsheet formula prefixes while keeping valid international phone numbers intact.
+     */
+    protected function sanitizeCsvCell(?string $value): string
+    {
+        $value = (string) $value;
+
+        if ($value === '') {
+            return '';
+        }
+
+        if (preg_match('/^\+[\d\s\-()]+$/', $value) === 1) {
+            return $value;
+        }
+
+        if (in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$value;
+        }
+
+        return $value;
     }
 
     /**
